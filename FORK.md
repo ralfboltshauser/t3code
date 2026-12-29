@@ -316,6 +316,16 @@ The real-client proof must show the configured shortcut closing the side chat,
 its status breakdown, and reopening with history; inspect mixed working, attention
 and unread ring segments in both sidebar layouts.
 
+The sidebar refresh button after Wrapped launches a new Codex chat in the
+canonical Mac project root, independent of the active chat, profile or worktree.
+It requests both t3-fork-release and t3-fork-upstream, including all-host staging
+and idle cutover. Keep this separate from the stock updater. If the release
+controller moves, update the path in web sidebar/useForkUpdate.ts and its fixture.
+SidebarChrome.tsx owns placement. Verify the footer in a narrow window and run
+`cd apps/web && vp test run src/components/sidebar/SidebarUpdatePill.browser.test.tsx src/components/ChatView.browser.test.tsx`
+to check launch from another project, root selection, both skills and pending state
+with test/fakeEnvironment.ts.
+
 ## Maintenance and installation
 
 Read [the operations guide](docs/operations/personal-fork.md) for explicit batched releases, daily upstream

@@ -624,7 +624,7 @@ export function installFakeEnvironment(
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<
       Pick<OrchestrationProjectShell, "id" | "title"> &
-        Partial<Pick<OrchestrationProjectShell, "repositoryIdentity">>
+        Partial<Pick<OrchestrationProjectShell, "repositoryIdentity" | "workspaceRoot">>
     >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
@@ -652,7 +652,7 @@ export function installFakeEnvironment(
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
-      workspaceRoot: `/workspace/${extra.title}`,
+      workspaceRoot: extra.workspaceRoot ?? `/workspace/${extra.title}`,
     })),
   ];
   publishSnapshots();

@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIcon,
   SettingsIcon,
   GiftIcon,
+  RefreshCwIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -46,6 +47,7 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { useForkUpdate } from "./useForkUpdate";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -221,10 +223,12 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 
 function SidebarUtilityItem({
   icon,
+  disabled,
   label,
   onClick,
 }: {
   icon: ReactNode;
+  disabled?: boolean;
   label: string;
   onClick: () => void;
 }) {
@@ -233,7 +237,7 @@ function SidebarUtilityItem({
     <SidebarMenuItem className="min-w-0 *:max-w-full">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton aria-label={label} disabled={disabled} onClick={onClick} size="icon">
             {icon}
           </SidebarMenuButton>
         }
@@ -261,6 +265,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
   };
+  const update = useForkUpdate(closeMobileSidebar);
   const handlePullRequestsClick = () => {
     closeMobileSidebar();
     void navigate({
@@ -359,6 +364,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
           />
+          {update ? (
+            <SidebarUtilityItem
+              icon={<RefreshCwIcon />}
+              label={update.label}
+              disabled={update.pending}
+              onClick={() => void update.launch()}
+            />
+          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />

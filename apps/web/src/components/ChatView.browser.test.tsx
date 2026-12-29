@@ -2036,3 +2036,27 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
+
+it("starts the fork release in the canonical root from an unrelated chat", async () => {
+  await page.viewport(1280, 800);
+  const other = threadWithHistory("other-project", 1);
+  const projectId = ProjectId.make("release");
+  using _environment = installFakeEnvironment([other], {
+    extraProjects: [
+      { id: projectId, title: "T3 fork", workspaceRoot: "/Users/ralf/Documents/prj/t3-fork" },
+    ],
+  });
+  const launch = vi.fn((_input: OrchestrationV2ThreadLaunchInput) => Effect.never);
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${other.id}`);
+  const button = app.getByRole("button", { name: "Update and release T3 Code fork" });
+  await expect.element(button).toBeVisible();
+  await userEvent.click(button);
+  await expect.element(button).toBeDisabled();
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+  expect(launch.mock.calls[0]?.[0]).toMatchObject({
+    projectId,
+    workspaceStrategy: { type: "root" },
+    initialMessage: { text: expect.stringMatching(/\$t3-fork-release.*\$t3-fork-upstream/) },
+  });
+});
