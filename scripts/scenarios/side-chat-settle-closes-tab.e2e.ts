@@ -17,7 +17,7 @@ test(
         const original = (yield* fs.exists(file)) ? yield* fs.readFileString(file) : null;
         yield* fs.writeFileString(
           file,
-          '[{ "key": "mod+e", "command": "thread.settle", "when": "!terminalFocus" }]\n',
+          '[{ "key": "mod+e", "command": "thread.settle", "when": "!terminalFocus" }, { "key": "mod+shift+u", "command": "thread.toggleUnread", "when": "!terminalFocus" }, { "key": "mod+shift+i", "command": "thread.toggleRead", "when": "!terminalFocus" }]\n',
         );
         return {
           restore:
@@ -33,7 +33,8 @@ test(
       await t3.open("/settings/keybindings");
       await screen.getByRole("button", /Edit shortcut for Thread: Settle:.*E/).waitFor();
       await t3.open(parent);
-      const mainComposer = screen.getByRole("textbox");
+      await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
+      const mainComposer = screen.getByRole("textbox", "Message Main work");
       await mainComposer.fill("/side Explain the result");
       await mainComposer.press("Enter");
       const pane = browser.locator("[data-side-chat-pane]");
@@ -41,6 +42,12 @@ test(
       await expect(pane.getByText("fixture turn complete", { exact: false })).toBeVisible();
       await app.screenshot("side-chat-before-settle");
       await pane.getByRole("textbox").tap();
+      await browser.keyboard.press("ControlOrMeta+Shift+U");
+      await expect(
+        screen.getByRole("button", /^Side chats: 1 chat: 1 unread result/),
+      ).toBeVisible();
+      await browser.keyboard.press("ControlOrMeta+Shift+I");
+      await expect(screen.getByRole("button", /^Side chats: 1 chat: 1 read or idle/)).toBeVisible();
       await browser.keyboard.press("ControlOrMeta+E");
       await expect(pane).toBeHidden();
       await app.screenshot("side-chat-settled");

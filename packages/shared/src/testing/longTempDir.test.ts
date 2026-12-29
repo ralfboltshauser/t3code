@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises process-start test setup against a real symlink.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises process-start test setup against a real symlink.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

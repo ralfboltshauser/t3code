@@ -1,4 +1,7 @@
-import { type SidebarProfileMutation, type SidebarProfilesDocument } from "@t3tools/contracts";
+import {
+  type SidebarProfileMutation,
+  type SidebarProfilesDocument,
+} from "@t3tools/contracts/sidebarProfiles";
 import {
   applySidebarProfileMutation,
   defaultSidebarProfiles,

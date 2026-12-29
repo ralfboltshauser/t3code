@@ -1,7 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   applySidebarProfileMutation,
   defaultSidebarProfiles,

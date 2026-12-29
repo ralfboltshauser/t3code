@@ -85,7 +85,7 @@ export function SidebarDragBoundary(props: {
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className="pointer-events-none relative mx-0.5 -mb-px h-0"
+      className={cn("pointer-events-none relative mx-0.5 -mb-px", props.visible ? "h-6" : "h-0")}
     >
       {props.visible ? (
         <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
@@ -111,7 +111,7 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "backlog-header" | "working-header" | "snoozed-header" | "settled-header";
+  marker: "working-header" | "snoozed-header" | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
@@ -125,9 +125,7 @@ export function SidebarSectionHeader(props: {
       ? "working"
       : props.marker === "snoozed-header"
         ? "snoozed"
-        : props.marker === "backlog-header"
-          ? "backlog"
-          : "settled";
+        : "settled";
   return (
     <SortableSidebarMarker
       marker={props.marker}
@@ -135,11 +133,11 @@ export function SidebarSectionHeader(props: {
       className={cn("relative mx-0.5 h-8", props.className)}
     >
       <CollapsibleSectionHeader
-        data-sidebar-row={`shelf:${shelf}`}
-        onClick={props.toggle.onToggle}
-        expanded={props.toggle.expanded}
+        data-sidebar-row={props.count > 0 ? `shelf:${shelf}` : undefined}
+        onClick={props.count > 0 ? props.toggle.onToggle : undefined}
+        expanded={props.count > 0 ? props.toggle.expanded : undefined}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
-        data-testid={`sidebar-${shelf}-shelf-toggle`}
+        data-testid={props.count > 0 ? `sidebar-${shelf}-shelf-toggle` : undefined}
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
         {props.label}

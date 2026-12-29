@@ -1,5 +1,5 @@
-import { msg, useMessages } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { plural, part, msg, useMessages } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ReactNode } from "react";
 
 import type { resolveSidebarFolderSummary } from "../Sidebar.logic";
@@ -29,22 +29,24 @@ function point(angle: number) {
 }
 
 const COUNT_LABELS = {
-  attention: msg("{count} needs attention"),
-  failed: msg("{count} failed"),
-  unread: msg("{count, plural, one {{count} unread result} other {{count} unread results}}"),
-  working: msg("{count} working"),
-  quiet: msg("{count} read or idle"),
+  attention: (count: number) => msg`${{ count }} needs attention`,
+  failed: (count: number) => msg`${{ count }} failed`,
+  unread: (count: number) =>
+    msg`${plural({ count }, { one: part`${{ count }} unread result`, other: part`${{ count }} unread results` })}`,
+  working: (count: number) => msg`${{ count }} working`,
+  quiet: (count: number) => msg`${{ count }} read or idle`,
 };
+function chatCount(count: number) {
+  return msg`${plural({ count }, { one: part`${{ count }} chat`, other: part`${{ count }} chats` })}`;
+}
 
-const CHAT_COUNT = msg("{count, plural, one {{count} chat} other {{count} chats}}");
-
-export function sidebarProjectStatusLabel(summary: Summary, resolve: MessageResolver = m) {
-  const total = resolve(CHAT_COUNT, { count: summary.total });
+export function sidebarProjectStatusLabel(summary: Summary, resolve: MessageResolver) {
+  const total = resolve(chatCount(summary.total));
   if (summary.total === 0) return total;
   const statuses = SEGMENTS.filter(({ key }) => summary[key] > 0)
-    .map(({ key }) => resolve(COUNT_LABELS[key], { count: summary[key] }))
+    .map(({ key }) => resolve(COUNT_LABELS[key](summary[key])))
     .join(", ");
-  return resolve(msg("{total}: {statuses}", { total, statuses }));
+  return resolve(msg`${{ total }}: ${{ statuses }}`);
 }
 
 export function SidebarProjectStatus({ summary }: { summary: Summary }) {
@@ -100,7 +102,7 @@ export function SidebarProjectStatusBreakdown({
   const m = useMessages();
   return (
     <div className="grid gap-1 py-0.5">
-      <span className="font-medium">{heading ?? m(CHAT_COUNT, { count: summary.total })}</span>
+      <span className="font-medium">{heading ?? m(chatCount(summary.total))}</span>
       {SEGMENTS.filter(({ key }) => summary[key] > 0).map(({ key, label, dot }) => (
         <span key={key} className="flex items-center gap-2">
           <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot}`} />

@@ -1,18 +1,18 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
+  ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
+  ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
-  AcpRegistryListSessionsResult,
   AcpRegistryProbeResult,
+  type AcpRegistryListSessionsResult,
   type AcpRegistryProbeAuthMethod,
   type AcpRegistryProbeModel,
   type AcpRegistryUrlAuthAction,
-  type ProviderInstanceId,
-  type ServerProviderSkill,
-  type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/acpRegistry";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import { AcpRegistrySettings } from "../settings.ts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -42,15 +42,15 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const MAX_AUTH_METHODS = 32;
-const MAX_MODELS = 256;
 const MAX_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 160;
 const MAX_DESCRIPTION_LENGTH = 1_024;
 const MAX_COMMAND_LINE_LENGTH = 2_048;
 const PROBE_TIMEOUT_MS = 60_000;
-const COMMAND_ADVERTISEMENT_GRACE = "500 millis";
-// Agents that fetch their catalog after session setup (Qoder CLI, OpenCode)
-// settle it in seconds, not milliseconds; commands arrive much sooner.
+// Agents that fetch their catalog after session setup (Qoder CLI, OpenCode) settle it in
+// seconds, and agents that load many skills on startup can advertise commands as late.
+// The probe session is deleted afterwards, so anything later is lost until a turn runs.
+const COMMAND_ADVERTISEMENT_GRACE = "5 seconds";
 const MODEL_ADVERTISEMENT_GRACE = "5 seconds";
 const PROBE_SESSION_DELETE_TIMEOUT = "5 seconds";
 const MODEL_DISCOVERY_BATCH_TIMEOUT = "30 seconds";
@@ -63,6 +63,9 @@ const boundedText = (value: string, maximumLength: number): string =>
 
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
+
+const boundedNonBlankPath = (value: string, maximumLength: number): string | undefined =>
+  value.length <= maximumLength && value.trim().length > 0 ? value : undefined;
 
 /**
  * The session's reasoning option with the levels a model advertises in `_meta`, in the
@@ -88,7 +91,7 @@ function advertisedReasoningEffort(
         ]
       : [],
   );
-  const currentValue = typeof meta.reasoningEffort === "string" ? meta.reasoningEffort : "";
+  const currentValue = typeof meta.reasoningEffort === "string" ? meta.reasoningEffort : undefined;
   return (
     acpProviderOptionDescriptors({
       configOptions: [{ ...option, options, currentValue }],
@@ -116,23 +119,14 @@ function normalizedModel(id: string, candidate: AcpRegistryProbeModel): AcpRegis
 
 function normalizeModels(
   candidates: ReadonlyArray<AcpRegistryProbeModel>,
-  currentModelId: string | null,
 ): ReadonlyArray<AcpRegistryProbeModel> {
   const seen = new Set<string>();
   const models: Array<AcpRegistryProbeModel> = [];
   for (const candidate of candidates) {
-    if (models.length === MAX_MODELS) break;
     const id = boundedOpaqueValue(candidate.id, MAX_ID_LENGTH);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
     models.push(normalizedModel(id, candidate));
-  }
-  // Keep the running model visible even when its advertised position exceeds the cap.
-  if (currentModelId !== null && models.length === MAX_MODELS && !seen.has(currentModelId)) {
-    const current = candidates.find((candidate) => candidate.id === currentModelId);
-    if (current !== undefined) {
-      models[MAX_MODELS - 1] = normalizedModel(currentModelId, current);
-    }
   }
   return models;
 }
@@ -209,6 +203,7 @@ export interface AcpRegistryAvailableCommands {
 }
 
 export interface AcpRegistryLiveConfiguration {
+  readonly supportsAudioInput?: boolean;
   readonly models: ReadonlyArray<AcpRegistryProbeModel>;
   readonly currentModelId: string | null;
   readonly configOptions: AcpRegistryProbeResult["configOptions"];
@@ -216,6 +211,15 @@ export interface AcpRegistryLiveConfiguration {
   // A single model from an explicit select is the agent's deliberate catalog
   // (e.g. an entitlement change), not a cold-start placeholder.
   readonly modelsFromModelSelect?: boolean;
+}
+
+export function acpRegistryLiveCatalogKey(
+  configuration: Pick<AcpRegistryLiveConfiguration, "models" | "modelsFromModelSelect">,
+): string {
+  if (configuration.models.length === 0) return "";
+  return `${configuration.modelsFromModelSelect ? "select" : "list"}:${configuration.models
+    .map((model) => `${model.id}\0${model.name}`)
+    .join("\u001f")}`;
 }
 
 export function normalizeAcpRegistryLiveConfiguration(
@@ -245,7 +249,7 @@ export function normalizeAcpRegistryLiveConfiguration(
   const effortOption =
     configOptions.find((option) => option.category === "thought_level") ??
     configOptions.find(isAcpThoughtLevelOption);
-  const models = normalizeModels(candidates, boundedCurrentModelId).map((model) => {
+  const models = normalizeModels(candidates).map((model) => {
     const reasoningEffort = advertisedReasoningEffort(
       effortOption,
       modelState?.availableModels.find((info) => info.modelId === model.id)?._meta,
@@ -276,7 +280,7 @@ const emptyAcpRegistryAvailableCommands = (): AcpRegistryAvailableCommands => ({
   skills: [],
 });
 
-export function acpRegistryAdvertisesModelCatalog(
+function acpRegistryAdvertisesModelCatalog(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   modelState?: EffectAcpSchema.SessionModelState | null,
 ): boolean {
@@ -301,8 +305,9 @@ export function normalizeAcpRegistryCommands(
     seen.add(key);
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
-    if (name.startsWith("$")) {
-      const skillName = boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH);
+    const isDollarSkill = name.startsWith("$");
+    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
+      const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
       if (skillName === undefined) continue;
       skills.push({
         name: skillName,
@@ -402,9 +407,11 @@ export interface AcpRegistryConfigurationProbeInput {
 type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
 
 export interface AcpRegistryConfigurationProbeResult {
+  readonly supportsAudioInput?: boolean;
   readonly probe: AcpRegistryProbeResult;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly modelsFromModelSelect?: boolean;
 }
 
 export type AcpRegistryConfigurationProbe<Requirements = never> = (
@@ -415,7 +422,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
   function* (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
     originalModelId: string | null,
-    result: AcpRegistryConfigurationProbeResult,
+    readResult: Effect.Effect<AcpRegistryConfigurationProbeResult>,
     discovery: AcpRegistryModelDiscovery,
   ) {
     const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
@@ -426,7 +433,7 @@ const discoverAcpRegistryModelOptions = Effect.fn("AcpRegistryProbe.discoverMode
       // Each answer is a bounded batch; asking again after it publishes progress and
       // continues, and every model is tried at most once per probe.
       while (true) {
-        const modelIds = (yield* discovery.onProbed(result))
+        const modelIds = (yield* discovery.onProbed(yield* readResult))
           .filter((modelId) => !attempted.has(modelId) && offered.has(modelId))
           .slice(0, MODEL_DISCOVERY_BATCH_SIZE);
         if (modelIds.length === 0) return;
@@ -502,17 +509,7 @@ const isolateDeepSeekProbeHistory = Effect.fn("AcpRegistryProbe.isolateDeepSeekP
 );
 
 export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeConfiguration")(
-  function* (
-    input: AcpRegistryConfigurationProbeInput,
-  ): Effect.fn.Return<
-    AcpRegistryConfigurationProbeResult,
-    AcpRegistryOperationError,
-    | AcpRegistrySupport.AcpRegistryCatalog
-    | ChildProcessSpawner.ChildProcessSpawner
-    | FileSystem.FileSystem
-    | Path.Path
-    | SecureRandom.SecureRandom
-  > {
+  function* (input: AcpRegistryConfigurationProbeInput) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
     const probeTimeoutMs = resolveProviderProbeTimeoutMs(
       "acp_registry",
@@ -520,14 +517,15 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       input.environment,
     );
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const random = yield* SecureRandom.SecureRandom;
     const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
 
+    // Downloads and package installs have their own bounded timeouts inside AcpRegistryCatalog.
+    const resolved = yield* catalog
+      .resolve(input.settings, input.cwd, input.environment)
+      .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
+
+    const launchExitCode = yield* Ref.make<number | undefined>(undefined);
     const openSession = Effect.gen(function* () {
-      // Resolution may install packages; bound it by the probe deadline.
-      const resolved = yield* catalog
-        .resolve(input.settings, input.cwd, input.environment)
-        .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
       const spawn = yield* isolateDeepSeekProbeHistory(
         input.settings.commandPath,
         resolved.spawn,
@@ -543,12 +541,14 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
+      const initializedRef = yield* Ref.make(false);
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
-          spawn,
+          // Kilo persists session/new immediately and does not advertise session/delete.
+          spawn: { ...spawn, env: { ...(spawn.env ?? input.environment), KILO_DB: ":memory:" } },
           cwd: input.cwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
@@ -565,14 +565,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
                 command: resolved.spawn.command,
                 args: resolved.spawn.args,
               }),
-            ),
+            ).pipe(Effect.andThen(Ref.set(initializedRef, true))),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
-              Layer.succeed(SecureRandom.SecureRandom, random),
-            ),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
           ),
         ),
       );
@@ -638,11 +635,22 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       });
       const startResult = yield* Effect.result(runtime.start());
       if (Result.isFailure(startResult)) {
-        return yield* acpRegistryProbeFailure(
-          startResult.failure,
+        const error = startResult.failure;
+        const failure = acpRegistryProbeFailure(
+          error,
           yield* Ref.get(authMethodsRef),
           yield* Ref.get(authActionRef),
         );
+        if (
+          failure.reason === "probe_failed" &&
+          error._tag === "AcpProcessExitedError" &&
+          error.code !== undefined &&
+          error.code !== 0 &&
+          !(yield* Ref.get(initializedRef))
+        ) {
+          yield* Ref.set(launchExitCode, error.code);
+        }
+        return yield* failure;
       }
       const started = startResult.success;
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
@@ -681,7 +689,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       return {
         resolved,
         started,
-        commands: yield* Ref.get(commandsRef),
+        commandsRef,
         liveConfiguration,
         runtime,
       };
@@ -692,14 +700,50 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           Effect.fail(
             new AcpRegistryOperationError({
               reason: "probe_failed",
-              message: `The ACP agent did not resolve and create a test session within ${probeTimeoutMs / 1_000} seconds. Package installation or agent startup may be slow; this check retries on the next provider refresh.`,
+              message: `The ACP agent did not create a test session within ${probeTimeoutMs / 1_000} seconds. Agent startup may be slow; this check retries on the next provider refresh.`,
             }),
           ),
       }),
     );
     return yield* Effect.gen(function* () {
-      const session = yield* openSession;
-      const result: AcpRegistryConfigurationProbeResult = {
+      const session = yield* openSession.pipe(
+        Effect.catchTags({
+          AcpRegistryOperationError: Effect.fnUntraced(function* (error) {
+            const { repairInstall } = resolved;
+            const exitCode = yield* Ref.get(launchExitCode);
+            if (repairInstall === undefined || exitCode === undefined) {
+              return yield* error;
+            }
+            yield* Effect.logWarning("Reinstalling an ACP Registry agent that failed to start.", {
+              agentId: input.settings.agentId,
+              reason: error.reason,
+              exitCode,
+            });
+            yield* repairInstall.pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Could not reinstall the ACP Registry agent.", {
+                  agentId: input.settings.agentId,
+                  reason: cause.reason,
+                  exitCode,
+                }),
+              ),
+              Effect.mapError(
+                (repairError) =>
+                  new AcpRegistryOperationError({
+                    ...error,
+                    message: error.message,
+                    cause: new AggregateError(
+                      [error, repairError],
+                      "ACP startup and repair failed",
+                    ),
+                  }),
+              ),
+            );
+            return yield* openSession;
+          }),
+        }),
+      );
+      const result = {
         probe: acpRegistryProbeResult(
           input.instanceId,
           session.started,
@@ -710,35 +754,38 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           session.liveConfiguration,
         ),
-        slashCommands: session.commands.slashCommands,
-        skills: session.commands.skills,
+        supportsAudioInput:
+          session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
+        modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
       };
+      const readResult = Ref.get(session.commandsRef).pipe(
+        Effect.map((commands) => ({ ...result, ...commands })),
+      );
       // Runs in the probe session before it is deleted, outside the setup deadline.
       if (input.modelDiscovery !== undefined) {
         yield* discoverAcpRegistryModelOptions(
           session.runtime,
           session.liveConfiguration.currentModelId,
-          result,
+          readResult,
           input.modelDiscovery,
         );
       }
-      return result;
+      return yield* readResult;
     }).pipe(
-      Effect.scoped,
       Effect.mapError((error) =>
         error._tag === "AcpRegistryOperationError" ? error : acpRegistryProbeFailure(error),
       ),
     );
   },
+  Effect.scoped,
 );
 
 const MANAGEMENT_TIMEOUT = Duration.seconds(60);
 
-const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagementRuntime")(
+export const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagementRuntime")(
   function* (input: AcpRegistryManagementInput) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const random = yield* SecureRandom.SecureRandom;
     const runtimeCoordinator = yield* Effect.serviceOption(
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     );
@@ -759,12 +806,7 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
         authenticateOnAuthRequired: false,
         ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
       }).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
-            Layer.succeed(SecureRandom.SecureRandom, random),
-          ),
-        ),
+        Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner)),
       ),
     );
     const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
@@ -864,9 +906,16 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     const runtime = yield* makeAcpRegistryManagementRuntime(input);
     const initialized = yield* runtime.initialize();
     const listed = yield* runtime.listSessions(input.cursor);
-    const sessions = listed.sessions.slice(0, 256).flatMap((session) => {
+    // Cursors are opaque, so one that does not fit is rejected rather than altered or dropped.
+    if ((listed.nextCursor?.length ?? 0) > ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH) {
+      return yield* new AcpRegistryOperationError({
+        reason: "probe_failed",
+        message: "The ACP agent returned a session page cursor that is too long.",
+      });
+    }
+    const sessions = listed.sessions.flatMap((session) => {
       const sessionId = boundedOpaqueValue(session.sessionId, 1_024);
-      const cwd = boundedOpaqueValue(session.cwd, 4_096);
+      const cwd = boundedNonBlankPath(session.cwd, 4_096);
       if (sessionId === undefined || cwd === undefined) return [];
       return [
         {
@@ -874,8 +923,8 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
           cwd,
           additionalDirectories: (session.additionalDirectories ?? [])
             .flatMap((directory) => {
-              const normalized = boundedOpaqueValue(directory, 4_096);
-              return normalized === undefined ? [] : [normalized];
+              const path = boundedNonBlankPath(directory, 4_096);
+              return path === undefined ? [] : [path];
             })
             .slice(0, 32),
           title:
@@ -890,16 +939,20 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
         },
       ];
     });
-    return AcpRegistryListSessionsResult.make({
+    // ACP marks a later page by the presence of `nextCursor`, so an empty one still continues.
+    const nextCursor = listed.nextCursor ?? null;
+    const isLong =
+      nextCursor !== null && nextCursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH;
+    // Uncapped: the driver's session pages split a large agent page into list results.
+    const result: AcpRegistryListSessionsResult = {
       sessions,
-      nextCursor:
-        listed.nextCursor === undefined || listed.nextCursor === null
-          ? null
-          : boundedText(listed.nextCursor, 2_048) || null,
+      nextCursor: isLong ? null : nextCursor,
+      ...(isLong ? { longNextCursor: nextCursor } : {}),
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
-    });
+    };
+    return result;
   },
   (effect) =>
     effect.pipe(

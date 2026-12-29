@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 
@@ -34,7 +34,7 @@ export function SidebarSideChatsStatus({ threadRef }: { threadRef: ScopedThreadR
     }));
   const summary = resolveSidebarFolderSummary(children);
   if (summary.total === 0) return null;
-  const label = `${gt("Side chats")}: ${sidebarProjectStatusLabel(summary, messages)}`;
+  const label = `${gt`Side chats`}: ${sidebarProjectStatusLabel(summary, messages)}`;
   return (
     <Menu>
       <Tooltip>
@@ -56,12 +56,12 @@ export function SidebarSideChatsStatus({ threadRef }: { threadRef: ScopedThreadR
           <SidebarProjectStatus summary={summary} />
         </TooltipTrigger>
         <TooltipPopup side="right">
-          <SidebarProjectStatusBreakdown summary={summary} heading={gt("Side chats")} />
+          <SidebarProjectStatusBreakdown summary={summary} heading={gt`Side chats`} />
         </TooltipPopup>
       </Tooltip>
       <MenuPopup side="right" align="start" onClick={(event) => event.stopPropagation()}>
         <div className="px-2 py-1 text-xs">
-          <SidebarProjectStatusBreakdown summary={summary} heading={gt("Side chats")} />
+          <SidebarProjectStatusBreakdown summary={summary} heading={gt`Side chats`} />
         </div>
         <MenuSeparator />
         {children.map((thread) => (
@@ -71,6 +71,7 @@ export function SidebarSideChatsStatus({ threadRef }: { threadRef: ScopedThreadR
               const route = resolveThreadOpenRoute(
                 scopeThreadRef(thread.environmentId, thread.id),
                 thread,
+                false,
               );
               void navigate({
                 to: "/$environmentId/$threadId",

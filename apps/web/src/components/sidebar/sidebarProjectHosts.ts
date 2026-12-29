@@ -1,7 +1,8 @@
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { msg, mSource } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 
@@ -29,7 +30,7 @@ export function resolveSidebarProjectHosts(
     readonly catalog: ReadonlyMap<EnvironmentId, Pick<ConnectionCatalogEntry, "target">>;
     readonly machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const hosts = [...new Map(input.members.map((member) => [member.environmentId, member])).values()]
     .map((member) => {
@@ -44,7 +45,7 @@ export function resolveSidebarProjectHosts(
         label:
           target?.label ||
           member.environmentLabel ||
-          resolve(msg("Environment {value0}", { value0: environmentId.slice(0, 8) })),
+          resolve(msg`Environment ${{ value0: environmentId.slice(0, 8) }}`),
         machine: input.machineByEnvironmentId.get(environmentId) ?? "server",
         color: neutral ? undefined : environmentAccent(environmentId),
       };

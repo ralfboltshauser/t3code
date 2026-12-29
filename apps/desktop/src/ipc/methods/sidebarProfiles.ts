@@ -1,4 +1,7 @@
-import { SidebarProfilesDocument, SidebarProfileMutation } from "@t3tools/contracts";
+import {
+  SidebarProfilesDocument,
+  SidebarProfileMutation,
+} from "@t3tools/contracts/sidebarProfiles";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

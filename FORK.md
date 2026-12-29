@@ -56,99 +56,23 @@ screen in a rebuilt native client and confirm local diagnostics remain available
 where supported.
 
 ```sh
-vp test run apps/server/src/telemetry/AnalyticsService.test.ts apps/server/src/cloud/CloudLink.test.ts apps/server/src/observability/OtlpEndpointCheck.test.ts apps/desktop/src/app/DesktopObservability.test.ts apps/web/src/lib/runtime.test.ts packages/client-runtime/src/authorization/remote.test.ts packages/client-runtime/src/connection/resolver.test.ts apps/mobile/src/features/observability/tracing.test.ts apps/mobile/app.config.test.ts apps/mobile/src/features/cloud/CloudAuthProvider.test.ts
+vp test run apps/server/src/telemetry/AnalyticsService.test.ts apps/server/src/cloud/CloudLink.test.ts apps/server/src/observability/OtlpEndpointCheck.test.ts apps/desktop/src/app/DesktopObservability.test.ts apps/web/src/lib/runtime.test.ts packages/client-runtime/src/authorization/remote.test.ts packages/client-runtime/src/connection/routes.test.ts apps/mobile/src/features/observability/tracing.test.ts apps/mobile/app.config.test.ts apps/mobile/src/features/cloud/CloudAuthProvider.test.ts
 ```
 
-The web and desktop Thread details card shows **Agent tasks** whenever the thread
-has a nonempty provider checklist. The section opens expanded, can be collapsed,
-and stays collapsed through live updates. When it displays a checklist from an
-earlier run, its title reads **Last checklist**. Keep the list scrollable so
-expanding it does not push the workspace controls out of the compact layout.
+Agent tasks follows upstream's optional, initially collapsed Thread details
+section. The personal automatic display and historical heading were retired by
+request. Verify with the upstream session logic and Thread details panel tests.
 
-Reuse the existing thread projection in `ChatView.tsx`, `session-logic.ts` and
-`chat/ThreadDetails{Panel,Card,Tasks}.tsx`. Reconcile with upstream PR #29705 while
-preserving automatic visibility and default expansion. Verify ordering and empty-list
-replacement, disclosure and counts, and run a real web client with Replay's
-`todo-list` scenario to verify the checklist reaches the card.
-
-```sh
-vp test run apps/web/src/session-logic.test.ts apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx
-vp run i18n:check
-```
-
-Idle independent chats can move to a linked machine through `/move`, the web chat
-menu or palette, and the native move screen. Move recent portable text and captured
-Git work into an operation-owned destination worktree, with optional continuation;
-blank moves never start a provider turn. Keep the source fenced during uncertainty,
-replay the original import/continuation receipt, retain exceptional source files, and use a fresh
-operation for return moves. No active/deferred self-handoff or implicit process,
-attachment, credential, goal, schedule or watch migration. Workflow-owned threads
-stay on the environment hosting the workflow run. Both servers advertise
-`threadHandoffProtocol: 1`; old clients remain subject to server fencing. Do not run
-an older server against threads with pending or completed moves: it lacks that fence.
-
-Owning modules are `peer/handoff/{ThreadHandoff,HandoffImport,HandoffGit}.ts` and
-`orchestration-v2/ThreadImportService.ts`. Upstream merges must preserve native
-imported history in `thread.create`, the normal `ThreadLaunchService` setup path,
-workspace admission/queued-start fences in `Orchestrator.ts`, projection metadata,
-guarded RPCs, peer forwarding, and web/native entry points. Reconcile with upstream’s
-import/Git/handoff stack rather than retaining duplicate implementations when it lands.
-
-```sh
-vp test run apps/server/src/peer/handoff apps/server/src/orchestration-v2/ThreadImportService.test.ts apps/server/src/orchestration-v2/ProjectionRecovery.test.ts apps/server/src/persistence/Migrations.test.ts apps/server/src/persistence/reconcileV2PreviewMigration.test.ts apps/server/src/orchestration-v2/ThreadManagementService.test.ts apps/server/src/orchestration-v2/ProviderTurnControlService.test.ts apps/server/src/peer/PeerForwarding.test.ts apps/server/src/peer/PeerLinkRequests.test.ts apps/server/src/peer/RemoteDelegation.test.ts apps/server/src/mcp/OrchestratorMcpToolkit.integration.test.ts apps/server/src/mcp/linkOrigin.test.ts apps/server/src/mcp/toolkits/core.test.ts apps/server/src/provider/AgentContextBudget.test.ts apps/server/src/process/externalLauncher.test.ts apps/server/src/ws.test.ts packages/client-runtime/src/state/commandPermissions.test.ts apps/web/src/hooks/useThreadActionMenu.test.ts
-```
-
-These checks cover source staging preservation, Git failure cleanup, immutable
-retry identity, lost replies and changed link grants, original continuation receipts,
-blank imports, and the server’s move fence. Real peer verification uses isolated
-databases/clones; never experiment with a live chat’s ownership.
-
-New moves pin the exact incoming Git snapshot before setup/continuation and retain
-it as visible recovery history until explicitly discarded. Compact authenticated
-receipts replay the original run independently of workspace, upload, project and
-provider availability; accepted source requests/bundles and received uploads are
-reclaimed after durable acknowledgement. Protocol 1 transfer remains compatible;
-only a versioned incoming-snapshot receipt permits retirement.
-
-Accepted moves immediately wake StorageCleanup even with age policies disabled.
-Only newly allocated operation-owned move worktrees qualify, under exclusive T3
-use with external writers stopped. Root/admin inode provenance, all-project owner
-and writer/effect checks, unchanged H/index and exact raw snapshot bytes gate
-force removal. Compare-delete only a proven owned unused branch at captured H.
-Keep legacy/project/shared/subdirectory sources and staged, ignored, filtered,
-sparse or unsupported local state; never replace these protections with age rules
-or blanket dependency-directory deletion. Retain unknown worktree administration
-files and reflog-only history unless shared refs or the outgoing snapshot retain it.
-Only exclusive disposable move paths retain a workspace fence after acceptance;
-other chats must remain able to use protected project roots and shared checkouts.
-Incoming snapshots are distinct from post-setup checkpoints, retained through onward moves/deletion, and capped at 256
-per repository without TTL eviction. Tiny receipts and unique history can grow;
-automatic cleanup does not promise backups or safety against external writers.
-
-Preserve the narrow ownership/capture helpers in `peer/handoff/MoveWorkspace.ts`,
-`moveRetirementCapture.ts` and `retireMoveWorkspace.ts`, the existing cleanup worker
-wake, global workspace admission fencing across project aliases, indexed fence
-lookup (migration 82), imported setup completion observation in ThreadLaunchService,
-and web/mobile kept/removed status plus incoming recovery command. Do not resurrect
-retired paths on import replay or destructively adopt legacy moves by name.
-`moveWorkspaceMetadata.ts` preserves the shared macOS creation-provenance bytes in
-the local ownership record and rejects changed/custom attributes, ACLs, ownership,
-flags or permissions. Attribute inspection requires Python 3; unavailable inspection
-keeps the source. `workspace/workspaceAdmissionPath.ts` resolves missing paths through
-existing ancestors, preserving ordinary checkout recreation while rejecting dangling
-aliases. MCP thread reads expose the same move status and incoming recovery identity.
-
-```sh
-vp test run apps/server/src/peer/handoff apps/server/src/orchestration-v2/ThreadImportService.test.ts apps/server/src/orchestration-v2/ThreadLaunchService.test.ts apps/server/src/storageCleanup.test.ts apps/server/src/workspace/workspaceAdmissionPath.test.ts apps/server/src/mcp/OrchestratorMcpService.activity.test.ts packages/client-runtime/src/state/threadHandoff.test.ts packages/client-runtime/src/state/commandPermissions.test.ts
-```
-
-These cover pre-setup snapshot recovery/GC, quota refusal without eviction,
-receipt-first blank/continuation replay, cross-project admission, supported raw
-capture versus staging/ignored/filter/index exceptions, replacement/late-edit
-safety, reflog/admin-file retention, owned branch removal, restart reconciliation and immediate cleanup with
-age rules off. A primary real-client pass must also prove repeated back-and-forth
-isolated moves with Replay, cleanup status/recovery controls and bounded disposable
-checkouts/branches/transport payloads, counting retained history separately.
+Linked-machine moves follow upstream, including agent proposals and its supported
+workspace types. The former idle-only policy, custom transfer protocol and
+automatic retirement of disposable move worktrees were retired by request.
+Keep completed legacy source redirects and destination worktrees intact. Before
+cutover recheck both hosts for unfinished legacy transfers, pending retirement
+or incoming recovery snapshots. Resolve those with the old build first. Preserve
+the legacy move files and Git refs. Never replay an old request as a new move.
+Migration IDs 82 and 84 are already recorded on personal databases and remain
+reserved. Verify migrations, peer handoff, thread import and existing redirects
+on isolated state before deployment.
 
 New independent threads default to worktrees based on fetched `personal` through
 `t3.json`'s `defaultThreadEnvMode` and `defaultWorktreeBaseRef`. Explicit dependency
@@ -185,7 +109,7 @@ behavior in `ThreadForkService.ts`, `ProviderTurnStartService.ts`, and the web
 Verify with:
 
 ```sh
-vp test run apps/server/src/orchestration-v2/ThreadFork.execution.test.ts apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts -t 'side chat'
+vp test run apps/server/src/orchestration-v2/ThreadForkService.test.ts -t 'side chat'
 ```
 
 Sidebar profiles are an opt-in Labs feature that scopes the boring sidebar by
@@ -333,16 +257,11 @@ This is an agent procedure; feature cleanup and the idle worker alone do not
 perform infrastructure retention. Validate skill changes with the skill-creator
 `quick_validate.py` and `vp run check:changed`.
 
-`thread.toggleUnread` is an unbound command in Keybindings settings that toggles
-the active persisted chat between read and unread using its latest completed
-result and server-first visit watermark. Marking read visits that completion;
-marking unread reuses the existing action. Chats without a completed result,
-drafts and held-key repeats do not dispatch. Keep the handler in
-`chat/useThreadLifecycle.tsx`, its contract registry entry and the Settings
-label in `KeybindingsSettings.logic.ts`. Preserve the independent Mark Unread
-command. Verify both directions without navigation, Read-group placement and
-project counts in an isolated client, plus
-`vp test run packages/contracts/src/keybindings.test.ts packages/client-runtime/src/state/threadVisits.test.ts apps/web/src/components/Sidebar.logic.test.ts`.
+Existing `thread.toggleUnread` bindings use upstream's `thread.toggleRead`
+handler, including side-chat scope and eligibility. Active, stopped and quiet
+runs are skipped. Preserve the independent Mark Unread command. Verify both
+directions without navigation, Read-group placement and project counts in an
+isolated client, plus the keybinding and thread visit tests.
 
 `thread.markUnread` is an unbound command in Keybindings settings that marks the
 open persisted chat unread without navigating away. It reuses `useThreadActions`
@@ -358,36 +277,11 @@ Record each customization here with its intended behavior, owning paths, and a
 focused verification command. Record intentional removals too, so an update
 cannot silently restore them.
 
-Sidebar Backlog parks unfinished work until explicit restoration, without timed
-snooze's early wakes for requests, failures or messages. Web/desktop Snooze menus
-(including bulk selection) offer Indefinitely (Backlog), with a separate collapsible
-shelf, active-route visibility, keyboard parent recovery, Undo and drag-out restore.
-Native mobile uses its existing Snoozed shelf with Backlog labels and restore
-controls. MCP `t3_thread_organize` accepts `backlog`, reversed by `unsnooze`.
-Providers share this policy; parking leaves existing background work running.
-
-The reserved `BACKLOG_SNOOZED_UNTIL` timestamp in contracts reuses the persisted
-snooze field and existing guarded commands, projections, remote forwarding and
-handoff snapshots. There is no schema migration. Preserve the special case in
-server `Orchestrator.ts` message/request/recovery transitions and
-`ThreadSettlementService.ts`, shared `threadSettled.ts`/`threadCommands.ts`, web
-Sidebar partition/markers, menus, lifecycle/usage-limit banners and Undo notices,
-and native thread-list/detail/recovery presentation. Do not restore automatic
-wakes or auto-settlement for parked work. Restoration preserves the
-previous active/pinned/settled placement. Older clients/servers can
-still apply timed-snooze early wakes; deploy updated clients and servers together.
-Rolling back does not corrupt the database, but loses the manual-only policy.
-
-Verify retained parking through time, failures, fresh questions/approvals and
-messages; manual restore and optimistic rejection rollback; separate shelves,
-route visibility, menus, Undo, drag and reconnect in an isolated client. Native
-verification should show Backlog in Snoozed and restore from its detail/menu.
-
-```sh
-vp test run packages/client-runtime/src/state/threadSnoozed.test.ts packages/client-runtime/src/state/threadCommands.test.ts apps/server/src/orchestration-v2/ThreadSettlementService.test.ts apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts apps/server/src/mcp/toolkits/core.test.ts apps/server/src/provider/AgentContextBudget.test.ts apps/mobile/src/features/threads/threadListV2.test.ts
-vp test run apps/web/src/components/Sidebar.backlog.browser.test.tsx apps/web/src/components/Sidebar.logic.browser.test.tsx
-pnpm --dir evals mcp-tool-use --case backlog-until-manual-restore --model gpt-6.1-sol --shell-model gpt-6.1-terra --samples 1 --out runs/backlog-preservation
-```
+Indefinite snoozes use upstream's Snoozed shelf and wake rules. The separate
+Backlog shelf, manual-only wake policy and MCP backlog action were retired by
+request. Existing parked timestamps also qualify as indefinite snoozes. A fresh
+request, failure or message can bring them back. Use snooze without a wake time
+through MCP and unsnooze to restore. Verify with the shared threadSnoozed tests.
 
 Side-chat activity is visible on web/desktop parent rows in both sidebar layouts,
 using the project status ring and count with a tooltip breakdown and a selectable
@@ -414,7 +308,7 @@ Verify Working-to-attention/completion transitions, ring counts and child naviga
 shortcut scope, failed settlement and retained history with:
 
 ```sh
-vp test run packages/client-runtime/src/state/threadShell.test.ts packages/client-runtime/src/state/threadInbox.test.ts apps/web/src/components/Sidebar.logic.test.ts apps/mobile/src/features/threads/threadListV2.test.ts apps/web/src/components/chat/useChatShortcuts.browser.test.tsx apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx apps/web/src/components/sidebar/SidebarSideChatsStatus.browser.test.tsx
+vp test run packages/client-runtime/src/state/threadShell.test.ts packages/client-runtime/src/state/threadInbox.test.ts apps/web/src/components/Sidebar.logic.test.ts apps/mobile/src/features/threads/threadList.test.ts apps/web/src/components/chat/useChatShortcuts.browser.test.tsx apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx apps/web/src/components/sidebar/SidebarSideChatsStatus.browser.test.tsx
 vp run scenarios:prove scripts/scenarios/side-chat-settle-closes-tab.e2e.ts --base <personal-base> --head <feature-head>
 ```
 

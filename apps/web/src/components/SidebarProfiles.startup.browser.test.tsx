@@ -2,7 +2,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { EventRouter } from "../routes/__root";
 import { loadSidebarProfiles } from "../sidebarProfiles";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   applySidebarProfileMutation,
   defaultSidebarProfiles,

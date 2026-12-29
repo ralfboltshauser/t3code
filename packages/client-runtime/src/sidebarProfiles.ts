@@ -1,8 +1,8 @@
 import {
   SidebarProfilesDocument,
   type SidebarProfileMutation,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sidebarProfiles";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 
 import { scopedProjectKey } from "./environment/scoped.ts";

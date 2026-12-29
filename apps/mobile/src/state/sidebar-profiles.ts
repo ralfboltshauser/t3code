@@ -1,15 +1,16 @@
 import { msg, useMessages } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { useEffect } from "react";
 import { sidebarProfileForProject } from "@t3tools/client-runtime/sidebar-profiles";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Effect from "effect/Effect";
 import type {
   SidebarProfileMutation,
   SidebarProfilesDocument,
-  ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sidebarProfiles";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   defaultSidebarProfiles,
   applySidebarProfileMutation,
@@ -45,7 +46,7 @@ function resolveMobileProfiles(
   raw: string | undefined,
   confirmed: SidebarProfilesDocument | null,
   activeId: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ) {
   try {
     const stored = readProfileDocument(raw);

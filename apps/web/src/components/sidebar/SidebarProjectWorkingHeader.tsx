@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, plural, part, select } from "gt-react";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { sidebarFolderRowId } from "./SidebarProjectFolderHeader";
 
@@ -18,27 +18,21 @@ export function SidebarProjectWorkingHeader(props: {
   onToggle: () => void;
 }) {
   const gt = useGT();
+  const { count, projectName: project, section = "Working" } = props;
   return (
     <li className="list-none ps-6">
       <CollapsibleSectionHeader
         size="default"
         data-sidebar-row={sidebarProjectWorkingRowId(props.projectKey, props.section)}
         data-sidebar-parent={sidebarFolderRowId(props.projectKey)}
-        aria-label={gt(
-          "{section, select, Read {Read} other {Working}} in {project}, {count, plural, one {{count} thread} other {{count} threads}}",
-          {
-            section: props.section ?? "Working",
-            project: props.projectName,
-            count: props.count,
-          },
-        )}
+        aria-label={gt`${select({ section }, { Read: "Read", other: "Working" })} in ${{ project }}, ${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`}
         expanded={props.expanded}
         onClick={props.onToggle}
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
         {props.section === "Read"
-          ? gt("Read", { $context: "sidebar section" })
-          : gt("Working", { $context: "sidebar section" })}
+          ? gt({ context: "sidebar section" })`Read`
+          : gt({ context: "sidebar section" })`Working`}
       </CollapsibleSectionHeader>
     </li>
   );

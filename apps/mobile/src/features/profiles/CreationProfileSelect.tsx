@@ -16,8 +16,8 @@ export function CreationProfileSelect() {
       onPressAction={({ nativeEvent }) => selectMobileSidebarProfile(nativeEvent.event)}
     >
       <Button
-        label={gt("Profile: {value0}", { value0: profile?.name ?? "General" })}
-        accessibilityLabel={gt("Profile for new work")}
+        label={gt`Profile: ${{ value0: profile?.name ?? "General" }}`}
+        accessibilityLabel={gt`Profile for new work`}
         onPress={() => {}}
       />
     </Menu>

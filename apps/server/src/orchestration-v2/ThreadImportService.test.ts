@@ -1,603 +1,320 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
-  CommandId,
-  DEFAULT_SERVER_SETTINGS,
+  type CommandId,
   EnvironmentId,
-  EventId,
-  MessageId,
+  GuestMessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
   ThreadId,
-  type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { OrchestratorMcpFailure, threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
-import * as Result from "effect/Result";
-import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as Ref from "effect/Ref";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as ProjectStore from "./ProjectStore.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import * as EffectWorker from "./EffectWorker.ts";
-import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { planProjectCommand } from "./ProjectCommands.ts";
-import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
-const projectId = ProjectId.make("project:import");
-const otherProjectId = ProjectId.make("project:other-import");
+// A thread handed off from another environment arrives with its conversation as run-less
+// imported history, which the orchestrator hands to the first run here. The run itself is
+// the orchestrator's; this covers what the import writes and that a retry writes nothing.
+
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-const request = {
-  source: {
-    environmentId: EnvironmentId.make("environment:source"),
-    threadId: ThreadId.make("thread:source"),
-    handoffId: "handoff:one",
+const source = {
+  environmentId: EnvironmentId.make("environment:laptop"),
+  threadId: ThreadId.make("thread:on-the-laptop"),
+  handoffId: "handoff-1",
+};
+const mention = {
+  version: 1 as const,
+  kind: "mention" as const,
+  contextId: ComposerContextId.make("mention"),
+  label: "login.test.ts",
+  path: "login.test.ts",
+};
+const annotation = {
+  version: 1 as const,
+  kind: "preview-annotation" as const,
+  contextId: ComposerContextId.make("annotation"),
+  label: "Login form",
+  annotationId: "annotation-1",
+  pageUrl: "https://example.test/login",
+  pageTitle: "Login",
+  comment: "Center the submit button.",
+  targetSummary: "button.submit",
+  styleChanges: [],
+};
+const file = {
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: ComposerContextId.make("file"),
+  label: "login.log",
+  attachmentId: "attachment-on-the-laptop",
+  name: "login.log",
+  mimeType: "text/plain",
+  sizeBytes: 1,
+};
+const history = [
+  {
+    role: "user" as const,
+    text: "Find why the login test flakes.",
+    createdAt: "2026-10-06T10:00:00.000Z",
+    context: {
+      version: 1 as const,
+      guest: { guestMessageId: GuestMessageId.make("forged"), name: "Forged", text: "Forged" },
+      records: [
+        mention,
+        { ...annotation, screenshotContextId: ComposerContextId.make("image") },
+        file,
+        { ...file, kind: "image" as const, contextId: ComposerContextId.make("image") },
+      ],
+    },
   },
-  projectId,
-  title: "Continue the investigation",
+  {
+    role: "assistant" as const,
+    text: "The session cookie races the redirect.",
+    createdAt: "2026-10-06T10:01:00.000Z",
+    context: { version: 1 as const, records: [mention] },
+  },
+];
+const request = {
+  source,
+  projectId: ProjectId.make("project:box"),
+  title: "Flaky login test",
   modelSelection,
-  runtimeMode: "approval-required" as const,
-  interactionMode: "plan" as const,
-  linkOrigin: { sessionId: "session:source", label: "Source environment" },
-  messages: [
-    {
-      role: "user" as const,
-      text: "Investigate the login race.",
-      createdAt: "2026-10-06T10:00:00.000Z",
-    },
-    {
-      role: "assistant" as const,
-      text: "The cookie arrives after the redirect.",
-      createdAt: "2026-10-06T10:01:00.000Z",
-    },
-  ],
-  continuationPrompt: "Continue from the earlier finding.",
+  runtimeMode: "full-access" as const,
+  interactionMode: "default" as const,
+  linkOrigin: { sessionId: "session-laptop", label: "T3 Code · Laptop" },
+  messages: history,
+  continuationPrompt: "Carry on from where you stopped on the laptop.",
 };
 
-const makeRuntime = Effect.fnUntraced(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-import-" });
-  const turns: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
-  const driver = ProviderDriverKind.make("codex");
-  const instanceId = modelSelection.instanceId;
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
-    instanceId,
-    driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-    openSession: (input) =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-        return {
-          instanceId,
-          driver,
-          providerSessionId: input.providerSessionId,
-          providerSession: {
-            id: input.providerSessionId,
-            driver,
-            providerInstanceId: instanceId,
-            status: "ready",
-            cwd,
-            model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
-            createdAt: now,
-            updatedAt: now,
-            lastError: null,
-          },
-          events: Stream.fromPubSub(events),
-          ensureThread: ({ threadId }) =>
-            Effect.succeed({
-              id: ProviderThreadId.make(`provider-thread:${threadId}`),
-              driver,
-              providerInstanceId: instanceId,
-              providerSessionId: input.providerSessionId,
-              appThreadId: threadId,
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: threadId, strength: "strong" },
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: null,
-              lastRunOrdinal: null,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            }),
-          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn: (turn) =>
-            Effect.gen(function* () {
-              turns.push(turn);
-              const providerTurnId = ProviderTurnId.make(`provider-turn:${turn.attemptId}`);
-              yield* PubSub.publishAll(events, [
-                {
-                  type: "provider_turn.updated",
-                  driver,
-                  providerTurn: {
-                    id: providerTurnId,
-                    providerThreadId: turn.providerThread.id,
-                    nodeId: turn.rootNodeId,
-                    runAttemptId: turn.attemptId,
-                    nativeTurnRef: { driver, nativeId: turn.attemptId, strength: "strong" },
-                    ordinal: turn.providerTurnOrdinal,
-                    status: "completed",
-                    startedAt: now,
-                    completedAt: now,
-                  },
-                },
-                {
-                  type: "turn.terminal",
-                  driver,
-                  providerThreadId: turn.providerThread.id,
-                  providerTurnId,
-                  runOrdinal: turn.runOrdinal,
-                  status: "completed",
-                  failure: null,
-                  threadDisposition: "reusable",
-                },
-              ]);
-            }),
-          steerTurn: () => Effect.die("unexpected steering"),
-          interruptTurn: () => Effect.void,
-          respondToRuntimeRequest: () => Effect.die("unexpected runtime request"),
-          readThreadSnapshot: () => Effect.die("unexpected snapshot"),
-          rollbackThread: () => Effect.die("unexpected rollback"),
-          forkThread: () => Effect.die("unexpected fork"),
-        };
-      }),
-  };
-  const database = SqlitePersistence.layerMemory;
-  const replay = ProviderReplayHarness.layerWithRegistry(
-    { name: "thread-import", runtimePolicyOverride: { cwd } },
-    ProviderAdapterRegistry.layerSingle(adapter),
-    { databaseLayer: database, runEffectWorker: false },
+const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("ThreadImportService test does not run the effect worker"),
+};
+
+const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuation = false) => {
+  const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+    { name: "thread-import-service" },
+    ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    {
+      databaseLayer: SqlitePersistence.layerMemory,
+      runEffectWorker: false,
+      settings: {
+        providerInstances: {
+          [modelSelection.instanceId]: { driver: codexAdapter.driver, enabled: true },
+        },
+      },
+    },
   );
-  const layer = ThreadManagement.layer.pipe(
-    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(database))),
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provideMerge(replay),
-  );
-  const seeded = Layer.effectDiscard(
+  const decoratedThreads = Layer.effect(
+    ThreadManagement.ThreadManagementService,
     Effect.gen(function* () {
-      const sink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      for (const id of [projectId, otherProjectId]) {
-        yield* fs.makeDirectory(`${cwd}/${id}`, { recursive: true });
-        const command = {
-          type: "project.create" as const,
-          commandId: CommandId.make(`create:${id}`),
-          projectId: id,
-          title: id,
-          workspaceRoot: `${cwd}/${id}`,
-        };
-        yield* sink.commitProjectCommand({
-          commandId: command.commandId,
-          projectId: id,
-          commandType: command.type,
-          acceptedAt: now,
-          event: Result.getOrThrow(
-            planProjectCommand({
-              command,
-              state: { project: undefined, workspaceOwner: undefined },
-              eventId: EventId.make(`created:${id}`),
-              now,
-            }),
-          ),
-        });
-      }
-    }),
-  ).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        layer,
-        ProjectStore.layer.pipe(Layer.provide(database)),
-        ProjectionStore.layer.pipe(Layer.provide(database)),
-        Layer.mock(GitVcsDriver.GitVcsDriver)({ listWorktreePaths: () => Effect.succeed([cwd]) }),
-      ),
-    ),
-  );
-  return { layer: seeded, turns, cwd };
-});
-
-const finishRun = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-  yield* worker.drain();
-  yield* threads.streamStoredEventsFrom({ threadId, eventType: "run.updated" }).pipe(
-    Stream.filter(
-      ({ event }) =>
-        event.type === "run.updated" &&
-        event.payload.id === runId &&
-        (event.payload.status === "waiting" || event.payload.status === "completed"),
-    ),
-    Stream.runHead,
-  );
-  yield* worker.drain();
-  return yield* threads.getThreadProjection(threadId);
-});
-
-it.effect("seeds the first continuation and replays its original run after later local work", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-10-19T12:00:00.000Z"));
-    const runtime = yield* makeRuntime();
-    yield* Effect.gen(function* () {
-      const imports = yield* ThreadImportService.ThreadImportService;
       const threads = yield* ThreadManagement.ThreadManagementService;
-      const bundled = {
-        ...request,
-        worktreePath: runtime.cwd,
-        bundle: {
-          attachmentId: "pending:bundle",
-          tip: "a".repeat(40),
-          snapshot: "b".repeat(40),
-          relativeCwd: "",
-        },
-      };
-      const first = yield* imports.importThread(bundled);
-      assert.isTrue(first.created);
-      assert.equal(first.projectId, projectId);
-      assert.isNotNull(first.runId);
-      const committed = yield* threads.getThreadProjection(first.threadId);
-      assert.isEmpty(runtime.turns);
-      assert.deepInclude(committed.thread, {
-        historyOrigin: "v1_import",
-        linkOrigin: request.linkOrigin,
-        runtimeMode: request.runtimeMode,
-        interactionMode: request.interactionMode,
-      });
-      assert.deepEqual(
-        committed.messages
-          .filter((message) => message.runId === null)
-          .map((message) => ({
-            role: message.role,
-            text: message.text,
-            createdAt: DateTime.formatIso(message.createdAt),
-          })),
-        request.messages,
-      );
-      assert.equal(committed.turnItems.filter((item) => item.runId === null).length, 2);
-
-      const continued = yield* finishRun(first.threadId, first.runId!);
-      assert.equal(continued.contextHandoffs.length, 1);
-      assert.equal(runtime.turns.length, 1);
-      const turn = runtime.turns[0]!;
-      for (const message of request.messages) assert.include(turn.message.text, message.text);
-      assert.include(
-        turn.message.text,
-        "User message:\n[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n" +
-          request.continuationPrompt,
-      );
-      assert.deepInclude(turn.runtimePolicy, {
-        runtimeMode: request.runtimeMode,
-        interactionMode: request.interactionMode,
-      });
-
-      yield* threads.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("command:local-follow-up"),
-        threadId: first.threadId,
-        messageId: MessageId.make("message:local-follow-up"),
-        text: "Now inspect the fix.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const local = yield* threads.getThreadProjection(first.threadId);
-      const localRunId = local.runs.at(-1)!.id;
-      assert.notEqual(localRunId, first.runId);
-      const beforeRetry = yield* finishRun(first.threadId, localRunId);
-      for (const change of [
-        { linkOrigin: { sessionId: "session:other", label: "Other environment" } },
-        { continuationPrompt: "A different task" },
-        { messages: [] },
-      ]) {
-        const rejected = yield* imports.importThread({ ...bundled, ...change }).pipe(Effect.result);
-        assert.equal(rejected._tag, "Failure");
-      }
-      const retried = yield* imports.importThread({
-        ...bundled,
-        workspace: Effect.die("An accepted retry must not prepare a workspace"),
-      });
-      assert.deepEqual(retried, { ...first, created: false });
-      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-      assert.deepEqual(yield* threads.getThreadProjection(first.threadId), beforeRetry);
-      assert.equal(runtime.turns.length, 2);
-
-      const importedAt = yield* DateTime.now;
-      const distinct = yield* imports.importThread({
-        ...request,
-        source: { ...request.source, handoffId: "handoff:two" },
-        continuationPrompt: undefined,
-      });
-      assert.isTrue(distinct.created);
-      assert.notEqual(distinct.threadId, first.threadId);
-      assert.isNull(distinct.runId);
-      const idle = yield* threads.getThreadProjection(distinct.threadId);
-      assert.isEmpty(idle.runs);
-      assert.equal(idle.messages.length, request.messages.length);
-      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-      assert.equal(runtime.turns.length, 2);
-      const siblingId = ThreadId.make("thread:shared-root");
-      const project = yield* (yield* ProjectStore.ProjectStoreV2).get(projectId);
-      assert.isTrue(Option.isSome(project));
-      if (Option.isNone(project)) return;
-      const realRoot = yield* (yield* FileSystem.FileSystem).realPath(project.value.workspaceRoot);
-      yield* threads.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("command:shared-root"),
-        threadId: siblingId,
-        projectId: otherProjectId,
-        title: "Shared workspace",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: realRoot,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const moving = {
-        state: "departing" as const,
-        handoffId: "fence-test",
-        environmentId: EnvironmentId.make("environment:box"),
-        label: "Box",
-      };
-      yield* threads.dispatch({
-        type: "thread.handoff.update",
-        commandId: CommandId.make("command:move:fence"),
-        threadId: distinct.threadId,
-        expected: null,
-        handoff: moving,
-      });
-      const refusedSend = yield* threads
-        .dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("command:move:refused-send"),
-          threadId: distinct.threadId,
-          messageId: MessageId.make("message:move:refused-send"),
-          text: "Do not run here",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(Effect.flip);
-      assert.equal(refusedSend._tag, "OrchestratorThreadMovedError");
-      const refusedSibling = yield* threads
-        .dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("command:move:shared-send"),
-          threadId: siblingId,
-          messageId: MessageId.make("message:move:shared-send"),
-          text: "Do not write during capture",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(Effect.flip);
-      assert.equal(refusedSibling._tag, "OrchestratorThreadMovedError");
-      yield* threads.dispatch({
-        type: "thread.handoff.update",
-        commandId: CommandId.make("command:move:accepted"),
-        threadId: distinct.threadId,
-        expected: "departing",
-        handoff: {
-          ...moving,
-          state: "departed",
-          threadId: ThreadId.make("remote-thread"),
-          retirement: {
-            root: realRoot,
-            tip: "a".repeat(40),
-            snapshot: "b".repeat(40),
-            disposable: true,
-            status: "pending",
-            reason: "Checking",
-          },
-        },
-      });
-      const refusedCreate = yield* threads
-        .dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("command:move:new-owner"),
-          threadId: ThreadId.make("new-owner"),
-          projectId: otherProjectId,
-          title: "Do not recreate a retired source",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: realRoot,
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(Effect.flip);
-      assert.equal(refusedCreate._tag, "OrchestratorThreadMovedError");
-      const movedRoot = (yield* threads.getThreadRecords(distinct.threadId, [])).thread.handoff;
-      assert.equal(movedRoot?.state, "departed");
-      if (movedRoot?.state === "departed" && movedRoot.retirement)
-        yield* threads.dispatch({
-          type: "thread.handoff.update",
-          commandId: CommandId.make("command:move:protected-project-root"),
-          threadId: distinct.threadId,
-          expected: "departed",
-          handoff: {
-            ...movedRoot,
-            retirement: { ...movedRoot.retirement, disposable: false, status: "kept" },
-          },
-        });
-      yield* threads.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("command:move:reuse-protected-root"),
-        threadId: ThreadId.make("protected-root-owner"),
-        projectId,
-        title: "Project roots remain usable",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: realRoot,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const unrelated = yield* (yield* ProjectStore.ProjectStoreV2).get(otherProjectId);
-      assert.isTrue(Option.isSome(unrelated));
-      if (Option.isSome(unrelated))
-        yield* threads.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make("command:unrelated:missing-worktree"),
-          threadId: siblingId,
-          worktreePath: `${unrelated.value.workspaceRoot}/removed-worktree`,
-        });
-      yield* threads.dispatch({
-        type: "thread.handoff.update",
-        commandId: CommandId.make("command:move:failed"),
-        threadId: distinct.threadId,
-        expected: "departed",
-        handoff: { ...moving, state: "failed", lastError: "Destination refused before accepting" },
-      });
-      assert.deepEqual(
-        idle.messages.map((message) => DateTime.formatIso(message.createdAt)),
-        request.messages.map((message) => message.createdAt),
-      );
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const candidates = yield* projections.getSettlementCandidates(distinct.threadId);
-      assert.equal(candidates.length, 1);
-      assert.deepEqual(
-        {
-          activityIsCurrent:
-            DateTime.toEpochMillis(idle.thread.updatedAt) >= DateTime.toEpochMillis(importedAt),
-          autoSettledAt: resolveAutoSettlementAt({
-            thread: candidates[0]!,
-            pullRequest: null,
-            nowMs: DateTime.toEpochMillis(importedAt),
-            autoSettleAfterDays: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays,
-            autoSettleOnMerge: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
-          }),
-        },
-        { activityIsCurrent: true, autoSettledAt: null },
-      );
-    }).pipe(
-      Effect.provide(
-        ThreadImportService.layer.pipe(
-          Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-          Layer.provideMerge(runtime.layer),
-          Layer.provide(NodeCrypto.layer),
-        ),
-      ),
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "serializes identical imports and refuses to move their identity to another project",
-  () =>
-    Effect.gen(function* () {
-      const runtime = yield* makeRuntime();
-      const writeEntered = yield* Deferred.make<void>();
-      const releaseWrite = yield* Deferred.make<void>();
-      const retryEntered = yield* Deferred.make<void>();
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const gate = Deferred.succeed(writeEntered, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseWrite)),
-        );
-        const gatedThreads = {
-          ...threads,
-          dispatch: (input: Parameters<typeof threads.dispatch>[0]) =>
-            input.type === "thread.create"
-              ? gate.pipe(Effect.andThen(threads.dispatch(input)))
-              : threads.dispatch(input),
-        };
-        yield* Effect.gen(function* () {
-          const imports = yield* ThreadImportService.ThreadImportService;
-          const first = yield* imports.importThread(request).pipe(Effect.forkChild);
-          yield* Deferred.await(writeEntered);
-          const retry = yield* Deferred.succeed(retryEntered, undefined).pipe(
-            Effect.andThen(imports.importThread(request)),
-            Effect.forkChild,
-          );
-          yield* Deferred.await(retryEntered);
-          yield* Deferred.succeed(releaseWrite, undefined);
-          const results = yield* Effect.all([Fiber.join(first), Fiber.join(retry)]);
-          assert.deepEqual(results.map((result) => result.created).sort(), [false, true]);
-          assert.equal(results[0]!.threadId, results[1]!.threadId);
-          assert.equal(results[0]!.runId, results[1]!.runId);
-          assert.isNotNull(results[0]!.runId);
-          const { threadId, runId } = results[0]!;
-          const imported = yield* finishRun(threadId, runId!);
-          assert.equal(
-            (yield* threads.listProjectThreads({ projectId, includeSubagents: false })).length,
-            1,
-          );
-          assert.equal(imported.runs.length, 1);
-          assert.equal(imported.messages.filter((message) => message.runId === null).length, 2);
-          assert.equal(imported.turnItems.filter((item) => item.runId === null).length, 2);
-          assert.equal(
-            imported.messages.filter((message) => message.text === request.continuationPrompt)
-              .length,
-            1,
-          );
-          assert.equal(runtime.turns.length, 1);
-
-          const mismatch = yield* imports
-            .importThread({ ...request, projectId: otherProjectId })
-            .pipe(Effect.flip);
-          assert.equal(mismatch._tag, "ThreadImportProjectMismatchError");
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-          assert.deepEqual(yield* threads.getThreadProjection(threadId), imported);
-          assert.isEmpty(
-            yield* threads.listProjectThreads({
-              projectId: otherProjectId,
-              includeSubagents: false,
-            }),
-          );
-          assert.equal(runtime.turns.length, 1);
-
-          yield* threads.dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make("command:delete-imported-thread"),
-            threadId,
-          });
-          const deletedRetry = yield* imports
-            .importThread(request)
-            .pipe(Effect.match({ onFailure: (error) => error, onSuccess: () => null }));
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-          assert.isNull(yield* threads.getThreadShell(threadId));
-          assert.equal(runtime.turns.length, 1);
-          assert.equal(deletedRetry?._tag, "ThreadImportDeletedError");
-          assert.deepInclude(deletedRetry ?? {}, { threadId });
-        }).pipe(
-          Effect.provide(
-            ThreadImportService.layer.pipe(
-              Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-              Layer.provide(Layer.succeed(ThreadManagement.ThreadManagementService, gatedThreads)),
-              Layer.provide(NodeCrypto.layer),
+      return ThreadManagement.ThreadManagementService.of({
+        ...threads,
+        dispatch: (command) =>
+          Ref.update(dispatched, (seen) => [...seen, command.commandId]).pipe(
+            Effect.andThen(
+              rejectContinuation
+                ? Effect.fail(
+                    new OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      cause: "The model is unavailable.",
+                    }),
+                  )
+                : threads.dispatch(command),
             ),
           ),
-        );
-      }).pipe(Effect.provide(runtime.layer));
-    }).pipe(Effect.provide(NodeServices.layer)),
+      });
+    }),
+  ).pipe(Layer.provide(baseRuntime));
+
+  return Layer.mergeAll(
+    baseRuntime,
+    ThreadImportService.layer.pipe(
+      Layer.provide(Layer.mergeAll(baseRuntime, decoratedThreads, NodeCrypto.layer)),
+    ),
+  );
+};
+
+it.effect("an import writes the conversation as imported history, once", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+      const first = yield* imports.importThread(request);
+      assert.isTrue(first.created);
+      assert.isNotNull(first.runId);
+      const projection = yield* projections.getThreadProjection(first.threadId);
+      assert.equal(projection.thread.historyOrigin, "v1_import");
+      assert.deepEqual(projection.thread.linkOrigin, request.linkOrigin);
+      assert.deepEqual(
+        projection.messages
+          .filter((message) => message.runId === null)
+          .map((message) => [message.role, message.text, message.runId]),
+        history.map((message) => [message.role, message.text, null]),
+      );
+      const context = { version: 1 as const, records: [mention, annotation] };
+      assert.deepEqual(
+        projection.messages
+          .filter((message) => message.runId === null)
+          .map((message) => message.context),
+        [context, undefined],
+      );
+      assert.deepEqual(
+        projection.turnItems.flatMap((item) =>
+          item.runId === null && item.type === "user_message" ? [item.context] : [],
+        ),
+        [context],
+      );
+      const continuedRun = projection.runs.find((run) => run.id === first.runId);
+      assert.equal(continuedRun?.userMessageId, threadMoveMessageId(first.threadId));
+
+      // A retry returns the same thread, writes nothing, and replays the same command.
+      const retried = yield* imports.importThread(request);
+      assert.deepEqual(retried, { ...first, created: false });
+      const after = yield* projections.getThreadProjection(first.threadId);
+      assert.equal(
+        after.messages.filter((message) => message.runId === null).length,
+        history.length,
+      );
+      const commands = yield* Ref.get(dispatched);
+      assert.equal(commands.length, 2);
+      assert.equal(commands[0], commands[1]);
+
+      // Landing in another project is refused, not silently moved.
+      const moved = yield* imports
+        .importThread({ ...request, projectId: ProjectId.make("project:other") })
+        .pipe(Effect.flip);
+      assert.equal(moved._tag, "ThreadImportProjectMismatchError");
+
+      // Another link cannot continue a thread it did not move here.
+      const foreign = yield* imports
+        .importThread({
+          ...request,
+          linkOrigin: { sessionId: "session-other", label: "T3 Code · Other" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(foreign._tag, "ThreadImportOtherLinkError");
+
+      // Another handoff of the same source thread is a new thread; without a prompt, no run.
+      const again = yield* imports.importThread({
+        ...request,
+        source: { ...source, handoffId: "handoff-2" },
+        continuationPrompt: undefined,
+      });
+      assert.notEqual(again.threadId, first.threadId);
+      assert.isNull(again.runId);
+      assert.equal((yield* Ref.get(dispatched)).length, 2);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a moved thread's shell names the thread it came from", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { threadId } = yield* imports.importThread(request);
+      const { threads } = yield* projections.getShellSnapshot();
+      const shell = JSON.stringify(threads.find((thread) => thread.id === threadId));
+      // Clients need both ids to hide a cached copy while the source machine is offline.
+      assert.include(shell, source.environmentId);
+      assert.include(shell, source.threadId);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a continuation failure still confirms the imported thread", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const first = yield* imports.importThread(request);
+      assert.isTrue(first.created);
+      assert.isNull(first.runId);
+      const retried = yield* imports.importThread(request);
+      assert.deepEqual(retried, { ...first, created: false });
+    }).pipe(Effect.provide(layerFor(dispatched, true)));
+  }),
+);
+
+it.effect("an import whose request is cut finishes once, and a retry gets its outcome", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const cutThenRetry = Effect.fnUntraced(function* (
+        handoffId: string,
+        checkout: Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>,
+      ) {
+        const started = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const checkouts = yield* Ref.make(0);
+        const move = {
+          ...request,
+          source: { ...source, handoffId },
+          bundle: { attachmentId: `pending-${handoffId}`, branch: null, tip: "a", snapshot: "b" },
+          workspace: () =>
+            Ref.update(checkouts, (count) => count + 1).pipe(
+              Effect.andThen(Deferred.succeed(started, undefined)),
+              Effect.andThen(Deferred.await(finish)),
+              Effect.andThen(checkout),
+            ),
+        };
+        const cut = yield* Effect.forkChild(imports.importThread(move));
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(cut);
+        const waiting = yield* Effect.forkChild(Effect.result(imports.importThread(move)), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(finish, undefined);
+        const outcomes = [
+          yield* Fiber.join(waiting),
+          yield* Effect.result(imports.importThread(move)),
+        ];
+        assert.equal(yield* Ref.get(checkouts), 1);
+        return outcomes;
+      });
+
+      const landed = yield* cutThenRetry(
+        "cut-lands",
+        Effect.succeed({ worktreePath: "/box/worktree", branch: null, undo: Effect.void }),
+      );
+      assert.deepEqual(
+        landed.map((outcome) => outcome._tag),
+        ["Success", "Success"],
+      );
+
+      const failure = new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Checking out submodule lib took too long.",
+      });
+      const failed = yield* cutThenRetry("cut-fails", Effect.fail(failure));
+      assert.deepEqual(
+        failed.map((outcome) => outcome._tag === "Failure" && outcome.failure.message),
+        [failure.message, failure.message],
+      );
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
 );

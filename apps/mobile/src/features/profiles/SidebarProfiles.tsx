@@ -1,7 +1,10 @@
 import { useGT, T } from "gt-react-native";
 import { useState } from "react";
 import { Modal, ScrollView, Switch, TextInput, View } from "react-native";
-import { SIDEBAR_PROFILE_COLORS, type SidebarProfileMutation } from "@t3tools/contracts";
+import {
+  SIDEBAR_PROFILE_COLORS,
+  type SidebarProfileMutation,
+} from "@t3tools/contracts/sidebarProfiles";
 import {
   ALL_PROFILES_ID,
   GENERAL_PROFILE_ID,
@@ -26,10 +29,7 @@ export function MobileSidebarProfiles({ labs = false }: { labs?: boolean }) {
   const { document, activeId, error } = useMobileSidebarProfiles();
   const [open, setOpen] = useState(false);
   const report = (cause: unknown) =>
-    Dialog.alert(
-      gt("Profiles not saved"),
-      cause instanceof Error ? cause.message : gt("Try again."),
-    );
+    Dialog.alert(gt`Profiles not saved`, cause instanceof Error ? cause.message : gt`Try again.`);
   if (!labs && !document.enabled) return null;
   return (
     <View className="gap-2 px-4 py-2">
@@ -39,7 +39,7 @@ export function MobileSidebarProfiles({ labs = false }: { labs?: boolean }) {
             <T>Sidebar profiles</T>
           </Text>
           <Switch
-            accessibilityLabel={gt("Sidebar profiles")}
+            accessibilityLabel={gt`Sidebar profiles`}
             value={document.enabled}
             onValueChange={(enabled) => {
               void mutateMobileSidebarProfiles({ kind: "enable", enabled }).catch(report);
@@ -64,7 +64,7 @@ export function MobileSidebarProfiles({ labs = false }: { labs?: boolean }) {
             ))}
             <Button
               size="compact"
-              label={gt("All")}
+              label={gt`All`}
               tone={activeId === ALL_PROFILES_ID ? "primary" : "text"}
               onPress={() => selectMobileSidebarProfile(ALL_PROFILES_ID)}
             />
@@ -75,7 +75,7 @@ export function MobileSidebarProfiles({ labs = false }: { labs?: boolean }) {
       <Button
         size="compact"
         tone="text"
-        label={gt("Manage profiles")}
+        label={gt`Manage profiles`}
         onPress={() => setOpen(true)}
       />
       {open ? (
@@ -109,14 +109,14 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
       setBusy(false);
       return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Cannot save profiles."));
+      setError(cause instanceof Error ? cause.message : gt`Cannot save profiles.`);
       setBusy(false);
       return false;
     }
   };
   const actions = document.profiles.map((p) => ({ id: p.id, title: `${p.icon} ${p.name}` }));
   return (
-    <View className="flex-1 bg-screen pt-6">
+    <View className="flex-1 bg-screen pt-6 android:pt-10">
       <ScrollView
         contentContainerClassName="gap-5 px-5 pb-12"
         contentInsetAdjustmentBehavior="automatic"
@@ -125,7 +125,7 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
           <Text className="text-xl font-t3-semibold">
             <T>Sidebar profiles</T>
           </Text>
-          <Button label={gt("Done")} size="compact" onPress={onClose} />
+          <Button label={gt`Done`} onPress={onClose} />
         </View>
         <Text className="text-foreground-muted">
           <T>
@@ -145,8 +145,7 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
             </Text>
             <View className="flex-row flex-wrap gap-2">
               <Button
-                label={gt("Edit")}
-                size="compact"
+                label={gt`Edit`}
                 disabled={busy}
                 onPress={() => {
                   setEditing(profile.id);
@@ -158,12 +157,8 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
               {[-1, 1].map((delta) => (
                 <Button
                   key={delta}
-                  size="compact"
                   label={delta < 0 ? "↑" : "↓"}
-                  accessibilityLabel={gt("Move {value0} {value1}", {
-                    value0: profile.name,
-                    value1: delta < 0 ? "up" : "down",
-                  })}
+                  accessibilityLabel={gt`Move ${{ value0: profile.name }} ${{ value1: delta < 0 ? "up" : "down" }}`}
                   disabled={busy || index + delta < 0 || index + delta >= document.profiles.length}
                   onPress={() => {
                     const ids = document.profiles.map((p) => p.id);
@@ -178,11 +173,9 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
                   actions={actions.filter((p) => p.id !== profile.id)}
                   onPressAction={({ nativeEvent }) =>
                     Dialog.confirm({
-                      title: gt("Delete {value0}?", { value0: profile.name }),
-                      message: gt(
-                        "Projects and environment defaults move to the selected destination. Chats and files are preserved.",
-                      ),
-                      confirmText: gt("Delete profile"),
+                      title: gt`Delete ${{ value0: profile.name }}?`,
+                      message: gt`Projects and environment defaults move to the selected destination. Chats and files are preserved.`,
+                      confirmText: gt`Delete profile`,
                       destructive: true,
                       onConfirm: () => {
                         void run({
@@ -195,9 +188,8 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
                   }
                 >
                   <Button
-                    label={gt("Delete into…")}
+                    label={gt`Delete into…`}
                     tone="danger"
-                    size="compact"
                     disabled={busy}
                     onPress={() => {}}
                   />
@@ -206,18 +198,18 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
             </View>
           </View>
         ))}
-        <Text>{editing ? gt("Edit profile") : gt("New profile")}</Text>
+        <Text>{editing ? gt`Edit profile` : gt`New profile`}</Text>
         <TextInput
-          accessibilityLabel={gt("Profile name")}
-          className="min-h-12 rounded-lg border border-border px-3 text-foreground"
+          accessibilityLabel={gt`Profile name`}
+          className="min-h-[44px] android:min-h-[48px] rounded-lg border border-border px-3 text-foreground"
           value={name}
           maxLength={64}
-          placeholder={gt("Profile name")}
+          placeholder={gt`Profile name`}
           onChangeText={setName}
         />
         <TextInput
-          accessibilityLabel={gt("Profile icon")}
-          className="min-h-12 rounded-lg border border-border px-3 text-foreground"
+          accessibilityLabel={gt`Profile icon`}
+          className="min-h-[44px] android:min-h-[48px] rounded-lg border border-border px-3 text-foreground"
           value={icon}
           maxLength={16}
           onChangeText={setIcon}
@@ -229,10 +221,10 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
             if (next) setColor(next);
           }}
         >
-          <Button label={gt("Color: {color}", { color: color })} onPress={() => {}} />
+          <Button label={gt`Color: ${{ color: color }}`} onPress={() => {}} />
         </Menu>
         <Button
-          label={editing ? gt("Save profile") : gt("Create profile")}
+          label={editing ? gt`Save profile` : gt`Create profile`}
           disabled={busy || !name.trim()}
           onPress={() => {
             void run({
@@ -261,7 +253,7 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
               });
             }}
           >
-            <View className="min-h-12 justify-center">
+            <View className="min-h-[44px] android:min-h-[48px] justify-center">
               <Text>
                 {environment.label} ·{" "}
                 {
@@ -280,7 +272,7 @@ function MobileProfileManager({ onClose }: { onClose: () => void }) {
         {projects.map((project) => (
           <Menu
             key={`${project.environmentId}:${project.id}`}
-            actions={[{ id: "inherit", title: gt("Use environment default") }, ...actions]}
+            actions={[{ id: "inherit", title: gt`Use environment default` }, ...actions]}
             onPressAction={({ nativeEvent }) => {
               void run({
                 kind: "assign-projects",

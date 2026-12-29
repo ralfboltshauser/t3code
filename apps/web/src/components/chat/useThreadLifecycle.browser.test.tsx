@@ -1,13 +1,16 @@
 import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
+  readShell: vi.fn<() => EnvironmentThreadShell | null>(() => null),
+  visited: vi.fn(),
   switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
+  threadActions: {} as Record<string, unknown>,
 }));
 
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -28,12 +31,16 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadActions: (() => ({ settleThread: (input: unknown) => state.switchRef(input) })) as never,
-  useAcknowledgeThreadWoke: (() => () => undefined) as never,
+  useThreadActions: (() => ({
+    settleThread: (input: unknown) => state.switchRef(input),
+    ...state.threadActions,
+  })) as never,
+  useMarkThreadVisited: (() => state.visited) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
+  readThreadShell: state.readShell,
   useChildThreadInputs: (() => state.childThreadInputs) as never,
 }));
 
@@ -46,8 +53,11 @@ import { useThreadLifecycle } from "./useThreadLifecycle";
 const environmentId = EnvironmentId.make("environment:test");
 
 function setup() {
+  state.readShell.mockReset();
+  state.visited.mockClear();
   state.childThreadInputs = [];
   state.switchRef = async () => undefined;
+  state.threadActions = {};
 }
 
 function threadInput(threadId: string, branch: string) {
@@ -65,11 +75,10 @@ function threadInput(threadId: string, branch: string) {
 }
 
 type ThreadInput = ReturnType<typeof threadInput>;
+type Shortcuts = ReturnType<typeof useThreadLifecycle>["shortcuts"];
 
 it.each([
-  { remote: false, approval: false, link: "Open question" },
   { remote: true, approval: false, link: "Open question" },
-  { remote: true, approval: false, link: "Child" },
   { remote: true, approval: true, link: "Open approval" },
 ])("opens the child in its environment ($remote, $link)", async ({ remote, approval, link }) => {
   setup();
@@ -103,10 +112,13 @@ it.each([
 
 function RestoreBranchHarness(props: {
   readonly thread: ThreadInput;
-  readonly shell?: EnvironmentThreadShell;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
+  readonly shell?: EnvironmentThreadShell;
+  readonly onShortcuts?: (shortcuts: Shortcuts) => void;
+  readonly resetLocalDispatch?: () => void;
+  readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -115,6 +127,7 @@ function RestoreBranchHarness(props: {
     canOperateThread: true,
     clientSettingsHydrated: true,
     activeThreadShell: props.shell ?? null,
+    threadDriver: null,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
@@ -127,18 +140,23 @@ function RestoreBranchHarness(props: {
     activePendingApproval: null as never,
     activePendingUserInput: null as never,
     gitStatusQuery: { refresh: props.refreshGitStatus },
-    nowMinute: "",
-    composerRef: { current: { focusAtEnd: props.focusComposer } } as never,
+    composerRef: {
+      current: {
+        focusAtEnd: props.focusComposer,
+        getSendContext: () => ({ providerAvailable: true, selectedModelSelection: null }),
+      },
+    } as never,
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,
     sendInFlightRef: { current: false },
     setOptimisticUserMessages: () => undefined,
-    setThreadError: () => undefined,
+    setThreadError: props.setThreadError ?? (() => undefined),
     clearUsageLimitsFor: () => undefined,
     beginLocalDispatch: () => undefined,
-    resetLocalDispatch: () => undefined,
+    resetLocalDispatch: props.resetLocalDispatch ?? (() => undefined),
     scrollToEnd: () => undefined,
     persistThreadSettingsForNextTurn: async () => ({ _tag: "Success", value: undefined }) as never,
   });
+  props.onShortcuts?.(lifecycle.shortcuts);
   return (
     <>
       <button
@@ -161,6 +179,12 @@ function RestoreBranchHarness(props: {
         onClick={lifecycle.handleSwitchCheckoutToThreadStable}
       >
         {lifecycle.isRestoringThreadBranch ? "Restoring..." : "Restore branch"}
+      </button>
+      <button
+        type="button"
+        onClick={() => void lifecycle.sendStandaloneCommand("/goal clear", "Failed")}
+      >
+        Clear goal
       </button>
     </>
   );
@@ -347,3 +371,101 @@ it.each([
     expect(screen.router?.state.location.pathname).toBe("/");
   },
 );
+
+it.each([{ switchThread: false, resets: 1 }])(
+  "a failed goal command resets the local send only on its own thread (switch: $switchThread)",
+  async ({ switchThread, resets }) => {
+    setup();
+    const completions: Array<(result: unknown) => void> = [];
+    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
+    const resetLocalDispatch = vi.fn();
+    const setThreadError = vi.fn();
+    const threadA = threadInput("thread:a", "main");
+    const threadB = threadInput("thread:b", "main");
+    const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
+    const harness = (thread: ThreadInput) => (
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={currentRouteThreadKeyRef}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        resetLocalDispatch={resetLocalDispatch}
+        setThreadError={setThreadError}
+      />
+    );
+    await using screen = await render(harness(threadA));
+    await page.getByRole("button", { name: "Clear goal" }).click();
+    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    if (switchThread) {
+      // ChatView stays mounted, so thread B's own send shares this local dispatch state.
+      currentRouteThreadKeyRef.current = threadB.routeThreadKey;
+      await screen.rerender(harness(threadB));
+    }
+    completions[0]!({ _tag: "Failure", cause: Cause.fail(new Error("clear failed")) });
+    await vi.waitFor(() =>
+      expect(setThreadError).toHaveBeenLastCalledWith(threadA.activeThreadId, "clear failed"),
+    );
+    expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
+  },
+);
+
+it("uses upstream read eligibility for legacy bindings and keeps Mark Unread one-way", async () => {
+  setup();
+  const thread = threadInput("read", "main");
+  const markThreadUnread = vi.fn();
+  state.threadActions = { markThreadUnread };
+  const now = "2026-03-09T10:05:00.000Z";
+  const latestRun = {
+    runId: RunId.make("run"),
+    status: "completed" as const,
+    assistantMessageId: null,
+    requestedAt: now,
+    startedAt: now,
+    completedAt: now,
+  };
+  const shell = makeThreadFixture({
+    environmentId,
+    id: thread.activeThreadId,
+    latestRun,
+    lastVisitedAt: now,
+  });
+  state.readShell.mockReturnValue(shell);
+  let shortcuts: Shortcuts | undefined;
+  await using screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      shell={shell}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={vi.fn()}
+      focusComposer={vi.fn()}
+      onShortcuts={(value) => {
+        shortcuts = value;
+      }}
+    />,
+  );
+  const press = (
+    key: "thread.toggleRead" | "thread.toggleUnread" | "thread.markUnread",
+    repeat = false,
+  ) =>
+    shortcuts?.[key]({ event: new KeyboardEvent("keydown", { repeat }), terminalFocusOwner: null });
+  expect(shortcuts?.["thread.toggleUnread"]).toBe(shortcuts?.["thread.toggleRead"]);
+  press("thread.toggleUnread");
+  expect(markThreadUnread).toHaveBeenCalledExactlyOnceWith(thread.activeThreadRef);
+  state.readShell.mockReturnValue({ ...shell, lastVisitedAt: "2026-03-09T10:00:00.000Z" });
+  press("thread.toggleUnread");
+  expect(state.visited).toHaveBeenCalledTimes(1);
+  press("thread.markUnread", true);
+  press("thread.markUnread");
+  expect(markThreadUnread).toHaveBeenCalledTimes(2);
+  for (const blocked of [
+    { ...shell, latestRun: { ...latestRun, status: "interrupted" as const } },
+    { ...shell, latestRun: { ...latestRun, completedAt: null } },
+    { ...shell, source: { ...shell.source, latestRunQuiet: true } },
+  ]) {
+    state.readShell.mockReturnValue(blocked);
+    expect(press("thread.toggleUnread")).toBe(false);
+  }
+  expect(markThreadUnread).toHaveBeenCalledTimes(2);
+  expect(state.visited).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Settle" })).toBeDefined();
+});

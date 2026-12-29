@@ -25,8 +25,8 @@ import {
   SIDEBAR_PROFILE_COLORS,
   type SidebarProfile,
   type SidebarProfileMutation,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sidebarProfiles";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   useSidebarProfiles,
   mutateSidebarProfiles,
@@ -93,7 +93,7 @@ export function ProfileSelect({
   const gt = useGT();
   const profiles = useSidebarProfiles((s) => s.document.profiles);
   const items = [
-    ...(inherit ? [{ value: "inherit", label: gt("Use environment default") }] : []),
+    ...(inherit ? [{ value: "inherit", label: gt`Use environment default` }] : []),
     ...profiles
       .filter((p) => p.id !== excludeProfileId)
       .map((p) => ({ value: p.id, label: `${p.icon} ${p.name}` })),
@@ -136,7 +136,7 @@ export function SidebarProfileRail() {
     <div className="px-2 pt-1 pb-1">
       <Menu>
         <MenuTrigger
-          render={<SidebarMenuButton aria-label={gt("Switch profile: {name}", { name: name })} />}
+          render={<SidebarMenuButton aria-label={gt`Switch profile: ${{ name: name }}`} />}
         >
           {profile ? (
             <span aria-hidden className="flex size-4 shrink-0 items-center justify-center text-sm">
@@ -201,12 +201,12 @@ export function SidebarProfileLanding() {
     <SidebarInset className="h-dvh">
       <div className="m-auto flex max-w-md flex-col gap-4 p-6">
         <h1 className="text-xl font-semibold">
-          {profile ? `${profile.icon} ${profile.name}` : gt("All profiles")}
+          {profile ? `${profile.icon} ${profile.name}` : gt`All profiles`}
         </h1>
         <p className="text-sm text-muted-foreground">
           {projects.length
-            ? gt("Choose a project to start a thread, or open an existing thread in the sidebar.")
-            : gt("Add a project or move existing projects into this profile.")}
+            ? gt`Choose a project to start a thread, or open an existing thread in the sidebar.`
+            : gt`Add a project or move existing projects into this profile.`}
         </p>
         {projects
           .filter((p) => p.archivedAt == null)
@@ -289,7 +289,7 @@ function ProfileManagerContent() {
       setBusy(false);
       return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Could not save profiles."));
+      setError(cause instanceof Error ? cause.message : gt`Could not save profiles.`);
       setBusy(false);
       return false;
     }
@@ -318,7 +318,7 @@ function ProfileManagerContent() {
         </DialogDescription>
         <div className="pt-2">
           <ToggleGroup
-            aria-label={gt("Profile settings")}
+            aria-label={gt`Profile settings`}
             value={[section]}
             onValueChange={(next) => {
               if (next[0]) setSection(next[0]);
@@ -343,7 +343,7 @@ function ProfileManagerContent() {
           </Alert>
         ) : null}
         {section === "profiles" ? (
-          <section aria-label={gt("Profile order")} className="space-y-4">
+          <section aria-label={gt`Profile order`} className="space-y-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm text-muted-foreground">{document.profiles.length} profiles</p>
               <Button
@@ -400,7 +400,7 @@ function ProfileManagerContent() {
                             size="icon-sm"
                             variant="ghost"
                             disabled={busy}
-                            aria-label={gt("Actions for {value0}", { value0: p.name })}
+                            aria-label={gt`Actions for ${{ value0: p.name }}`}
                           />
                         }
                       >
@@ -462,7 +462,7 @@ function ProfileManagerContent() {
                 }}
               >
                 <h3 className="text-sm font-medium">
-                  {editing ? gt("Edit {value0}", { value0: editing.name }) : gt("New profile")}
+                  {editing ? gt`Edit ${{ value0: editing.name }}` : gt`New profile`}
                 </h3>
                 <div className="grid grid-cols-[4rem_minmax(0,1fr)] gap-3">
                   <div className="space-y-2">
@@ -483,7 +483,7 @@ function ProfileManagerContent() {
                     <Input
                       id={`${formId}-name`}
                       autoFocus
-                      placeholder={gt("Work, Personal…")}
+                      placeholder={gt`Work, Personal…`}
                       value={name}
                       maxLength={64}
                       onChange={(event) => setName(event.target.value)}
@@ -504,7 +504,7 @@ function ProfileManagerContent() {
                       if (value) setColor(value);
                     }}
                   >
-                    <SelectTrigger id={`${formId}-color`} aria-label={gt("Profile color")}>
+                    <SelectTrigger id={`${formId}-color`} aria-label={gt`Profile color`}>
                       <SelectValue>
                         <span className="flex items-center gap-2">
                           <span aria-hidden className={`size-2 rounded-full ${colors[color]}`} />
@@ -534,7 +534,7 @@ function ProfileManagerContent() {
                     <T>Cancel</T>
                   </Button>
                   <Button size="sm" disabled={busy || !name.trim() || !icon.trim()} type="submit">
-                    {busy ? gt("Saving…") : editing ? gt("Save changes") : gt("Create profile")}
+                    {busy ? gt`Saving…` : editing ? gt`Save changes` : gt`Create profile`}
                   </Button>
                 </div>
               </form>
@@ -545,14 +545,14 @@ function ProfileManagerContent() {
             )}
           </section>
         ) : section === "projects" ? (
-          <section aria-label={gt("Project assignments")} className="space-y-4">
+          <section aria-label={gt`Project assignments`} className="space-y-4">
             <p className="text-sm text-muted-foreground">
               <T>Choose a profile for each project, or select several to move together.</T>
             </p>
             <Input
               type="search"
-              aria-label={gt("Find projects to assign")}
-              placeholder={gt("Search projects or environments…")}
+              aria-label={gt`Find projects to assign`}
+              placeholder={gt`Search projects or environments…`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -560,7 +560,7 @@ function ProfileManagerContent() {
               <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 p-3">
                 <span className="mr-auto text-sm">{selected.length} selected</span>
                 <ProfileSelect
-                  label={gt("Move destination")}
+                  label={gt`Move destination`}
                   value={destination}
                   onChange={setDestination}
                   disabled={busy}
@@ -662,15 +662,12 @@ function ProfileManagerContent() {
                         <span className="block truncate font-medium">{project.title}</span>
                         <span className="block truncate text-xs text-muted-foreground">
                           {environmentLabels.get(project.environmentId) ?? project.environmentId}
-                          {project.archivedAt ? gt(" · Archived") : ""}
+                          {project.archivedAt ? gt` · Archived` : ""}
                         </span>
                       </span>
                     </label>
                     <ProfileSelect
-                      label={gt("Profile for {value0} on {value1}", {
-                        value0: project.title,
-                        value1: project.environmentId,
-                      })}
+                      label={gt`Profile for ${{ value0: project.title }} on ${{ value1: project.environmentId }}`}
                       value={assignment?.profileId ?? "inherit"}
                       inherit
                       disabled={busy}
@@ -689,13 +686,13 @@ function ProfileManagerContent() {
             {filteredProjects.length === 0 ? (
               <p className="py-8 text-center text-sm text-muted-foreground">
                 {query
-                  ? gt("No matching projects.")
-                  : gt("No projects yet. Add a project from the sidebar to get started.")}
+                  ? gt`No matching projects.`
+                  : gt`No projects yet. Add a project from the sidebar to get started.`}
               </p>
             ) : null}
           </section>
         ) : (
-          <section aria-label={gt("Environment defaults")} className="space-y-4">
+          <section aria-label={gt`Environment defaults`} className="space-y-4">
             <p className="text-sm text-muted-foreground">
               <T>
                 Choose where new and unassigned projects appear. Individual project assignments take
@@ -715,7 +712,7 @@ function ProfileManagerContent() {
                     </p>
                   </div>
                   <ProfileSelect
-                    label={gt("Default profile for {value0}", { value0: environment.label })}
+                    label={gt`Default profile for ${{ value0: environment.label }}`}
                     value={sidebarProfileForEnvironment(document, environment.environmentId)}
                     disabled={busy}
                     onChange={(profileId) =>
@@ -770,7 +767,7 @@ function ProfileManagerContent() {
             </Label>
             <ProfileSelect
               id={`${formId}-delete-destination`}
-              label={gt("Destination for deleted profile")}
+              label={gt`Destination for deleted profile`}
               value={deleteDestination}
               onChange={setDeleteDestination}
               excludeProfileId={deleting?.id ?? ""}
@@ -804,7 +801,7 @@ function ProfileManagerContent() {
                   });
               }}
             >
-              {busy ? gt("Deleting…") : gt("Delete profile")}
+              {busy ? gt`Deleting…` : gt`Delete profile`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

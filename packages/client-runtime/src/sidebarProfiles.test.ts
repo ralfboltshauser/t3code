@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import {
   applySidebarProfileMutation,
