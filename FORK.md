@@ -27,6 +27,16 @@ feature. Daily maintenance inspects upstream without publishing.
 
 ## Intentional differences
 
+Background Git maintenance in `apps/server/src/vcs/GitVcsDriverCore.ts` skips
+geometric repacks when loose and packed storage total at least 4 GiB, size
+information is missing, or a `tmp_pack_*` file exists. A five-minute timeout
+can otherwise leave another partial pack on each retry. Preserve this check
+in `repackFetchedObjects` after the object count thresholds. Keep foreground
+Git operations and remote status refreshes independent of this limit.
+Verify with `vp test run apps/server/src/vcs/GitVcsDriverCore.test.ts -t "repack"`.
+Small repositories should still repack and refresh status. Large repositories
+and unfinished packs must be left alone.
+
 Personal builds do not collect or send T3 product analytics, identify provider
 accounts for analytics, export relay traces or remote OpenTelemetry diagnostics,
 send agent feedback, or publish agent activity for cloud notifications.

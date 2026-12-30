@@ -231,6 +231,20 @@ const FETCHED_OBJECTS_BIG_FILE_THRESHOLD = "5m";
 // Git's defaults for `gc.autoPackLimit` and `gc.auto`.
 const FETCHED_OBJECTS_PACK_LIMIT = 50;
 const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
+// Git reports KiB. A geometric repack can rewrite existing packs as well as loose
+// objects. Keep large rewrites out of the five-minute background job.
+const BACKGROUND_REPACK_LIMIT_KIB = 4 * 1024 * 1024;
+
+export function canRepackInBackground(counts: string, packNames: readonly string[]): boolean {
+  const looseKiB = Number(/^size: (\d+)$/m.exec(counts)?.[1]);
+  const packedKiB = Number(/^size-pack: (\d+)$/m.exec(counts)?.[1]);
+  // A timeout can strand tmp_pack_* before Git renames it. Even across server
+  // restarts, don't retry over a partial pack or touch another process's files.
+  return (
+    looseKiB + packedKiB < BACKGROUND_REPACK_LIMIT_KIB &&
+    !packNames.some((name) => name.startsWith("tmp_pack_"))
+  );
+}
 
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_MAX_COOLDOWN = Duration.minutes(15);
@@ -2748,6 +2762,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const packs = Number(/^packs: (\d+)$/m.exec(counts)?.[1] ?? 0);
     const loose = Number(/^count: (\d+)$/m.exec(counts)?.[1] ?? 0);
     if (packs <= FETCHED_OBJECTS_PACK_LIMIT && loose <= FETCHED_OBJECTS_LOOSE_LIMIT) return;
+    const packNames = yield* fileSystem.readDirectory(path.join(gitCommonDir, "objects", "pack"));
+    if (!canRepackInBackground(counts, packNames)) return;
     const { stdout: ownThreshold } = yield* executeGit(
       "GitVcsDriver.repackFetchedObjects.bigFileThreshold",
       cwd,

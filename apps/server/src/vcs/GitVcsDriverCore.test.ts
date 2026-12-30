@@ -49,6 +49,7 @@ import {
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
 import {
+  canRepackInBackground,
   defaultCheckoutWorkers,
   isNonRepositoryGitStderr,
   makeGitVcsDriverCore,
@@ -8086,6 +8087,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* packCount, "2");
         }),
     );
+
+    it("keeps oversized or interrupted repacks out of background status refreshes", () => {
+      const counts = (loose: number, packed: number) =>
+        `count: 12467\nsize: ${loose}\nin-pack: 15\npacks: 8\nsize-pack: ${packed}\n`;
+      const normal = ["pack-abc.pack", "pack-abc.idx"];
+      assert.isTrue(canRepackInBackground(counts(128, 256), normal));
+      assert.isFalse(canRepackInBackground(counts(28_996_420, 16_638_451), normal));
+      assert.isFalse(canRepackInBackground(counts(2_097_152, 2_097_152), normal));
+      assert.isFalse(canRepackInBackground(counts(128, 256), [...normal, "tmp_pack_abc123"]));
+      assert.isFalse(canRepackInBackground("count: 12467\nsize: 128", normal));
+    });
 
     it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
